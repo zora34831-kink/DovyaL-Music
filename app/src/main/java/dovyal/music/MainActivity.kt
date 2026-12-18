@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -43,7 +44,7 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.delay
 
-data class Song(val id: Long, val title: String, val artist: String, val uri: Uri)
+data class Song(val id: Long, val title: String, val artist: String, val uri: Uri, val artwork: Uri?)
 
 private val Ink = Color(0xFF0C0B10)
 private val Panel = Color(0xFF17151D)
@@ -111,14 +112,17 @@ class MainActivity : ComponentActivity() {
     private fun loadSongs() {
         val list = mutableListOf<Song>()
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        val projection = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST)
+        val projection = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.ALBUM_ID)
         contentResolver.query(collection, projection, MediaStore.Audio.Media.IS_MUSIC + " != 0", null, MediaStore.Audio.Media.TITLE + " COLLATE NOCASE ASC")?.use { cursor ->
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
             val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
             val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+            val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idCol)
-                list += Song(id, cursor.getString(titleCol) ?: "Tanpa judul", cursor.getString(artistCol) ?: "Artis tidak diketahui", ContentUris.withAppendedId(collection, id))
+                val albumId = cursor.getLong(albumCol)
+                val artwork = if (albumId > 0L) Uri.parse("content://media/external/audio/albumart/$albumId") else null
+                list += Song(id, cursor.getString(titleCol) ?: "Tanpa judul", cursor.getString(artistCol) ?: "Artis tidak diketahui", ContentUris.withAppendedId(collection, id), artwork)
             }
         }
         songs = list
@@ -186,7 +190,9 @@ fun MusicHome(
         FullPlayer(
             title = title, artist = artist, playing = playing,
             position = position, duration = duration,
+            artwork = songs.firstOrNull { it.id.toString() == currentSongId }?.artwork,
             favorite = songs.firstOrNull { it.id.toString() == currentSongId }?.let { it.id in favorites } ?: false,
+            artwork = songs.firstOrNull { it.id.toString() == currentSongId }?.artwork,
             shuffle = shuffle, repeatMode = repeatMode,
             onDismiss = { showPlayer = false }, onToggle = onToggle,
             onNext = onNext, onPrevious = onPrevious,
@@ -213,7 +219,7 @@ fun MusicHome(
                         .padding(start = 16.dp, end = 8.dp, top = 9.dp, bottom = 9.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        ArtworkTile(Modifier.size(44.dp), 14.dp)
+                        ArtworkTile(Modifier.size(44.dp), 14.dp, songs.firstOrNull { it.id.toString() == currentSongId }?.artwork)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
@@ -306,7 +312,7 @@ fun MusicHome(
                             .padding(vertical = 9.dp, horizontal = 3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        ArtworkTile(Modifier.size(48.dp), 13.dp)
+                        ArtworkTile(Modifier.size(48.dp), 13.dp, song.artwork)
                         Spacer(Modifier.width(13.dp))
                         Column(Modifier.weight(1f)) {
                             Text(song.title, color = Color(0xFFF4F1F8), maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 13.sp)
@@ -343,15 +349,16 @@ private fun LibraryFilter(label: String, selected: Boolean, onClick: () -> Unit)
 }
 
 @Composable
-private fun ArtworkTile(modifier: Modifier = Modifier, radius: androidx.compose.ui.unit.Dp = 18.dp) {
+private fun ArtworkTile(modifier: Modifier = Modifier, radius: androidx.compose.ui.unit.Dp = 18.dp, artwork: Uri? = null) {
     Box(modifier.clip(RoundedCornerShape(radius)).background(Brush.linearGradient(listOf(Color(0xFF393047), Color(0xFF211D2A)))), contentAlignment = Alignment.Center) {
-        Icon(Icons.Default.GraphicEq, null, tint = Color(0xFFD1C3FF), modifier = Modifier.size(22.dp))
+        if (artwork != null) AsyncImage(model = artwork, contentDescription = "Sampul album", modifier = Modifier.fillMaxSize())
+        else Icon(Icons.Default.GraphicEq, null, tint = Color(0xFFD1C3FF), modifier = Modifier.size(22.dp))
     }
 }
 
 @Composable
 private fun FullPlayer(
-    title: String, artist: String, playing: Boolean, position: Long, duration: Long,
+    title: String, artist: String, playing: Boolean, position: Long, duration: Long, artwork: Uri?,
     favorite: Boolean, shuffle: Boolean, repeatMode: Int,
     onDismiss: () -> Unit, onToggle: () -> Unit, onNext: () -> Unit, onPrevious: () -> Unit,
     onSeek: (Long) -> Unit, onShuffle: () -> Unit, onRepeat: () -> Unit, onFavorite: () -> Unit
@@ -368,7 +375,8 @@ private fun FullPlayer(
                 }
                 Spacer(Modifier.weight(0.55f))
                 Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(30.dp)).background(Brush.linearGradient(listOf(Color(0xFF3A3148), Color(0xFF1D1A25)))), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.GraphicEq, null, tint = Color(0xFFD2C5FF), modifier = Modifier.size(92.dp))
+                    if (artwork != null) AsyncImage(model = artwork, contentDescription = "Sampul album", modifier = Modifier.fillMaxSize())
+                    else Icon(Icons.Default.GraphicEq, null, tint = Color(0xFFD2C5FF), modifier = Modifier.size(92.dp))
                 }
                 Spacer(Modifier.height(38.dp))
                 Column(Modifier.fillMaxWidth()) {
