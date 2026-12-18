@@ -113,7 +113,8 @@ class MainActivity : ComponentActivity() {
                     onPrevious = { controller?.seekToPreviousMediaItem() },
                     onFavorite = { song -> toggleFavorite(song.id) },
                     onCreatePlaylist = { name -> createPlaylist(name) },
-                    onAddSongToPlaylist = { name, song -> addSongToPlaylist(name, song.id) }
+                    onAddSongToPlaylist = { name, song -> addSongToPlaylist(name, song.id) },
+                    onPlayStream = { url -> playStream(url) }
                 )
             }
         }
@@ -162,6 +163,18 @@ class MainActivity : ComponentActivity() {
         songs = list
     }
 
+    private fun playStream(rawUrl: String) {
+        val url = rawUrl.trim()
+        if (!url.startsWith("https://", true) && !url.startsWith("http://", true)) return
+        val item = MediaItem.Builder().setUri(url)
+            .setMediaMetadata(MediaMetadata.Builder().setTitle("Streaming online").setArtist("DovyaL").build()).build()
+        controller?.setMediaItem(item)
+        controller?.prepare()
+        controller?.play()
+        currentTitle = "Streaming online"
+        currentArtist = "DovyaL"
+    }
+
     private fun playSong(index: Int) {
         if (index !in songs.indices) return
         val items = songs.map { song ->
@@ -198,7 +211,8 @@ fun MusicHome(
     playing: Boolean, favorites: Set<Long>, playlists: Map<String, Set<Long>>, player: MediaController?, currentSongId: String?,
     onRequestPermission: () -> Unit, onPlay: (Int) -> Unit, onToggle: () -> Unit,
     onNext: () -> Unit, onPrevious: () -> Unit, onFavorite: (Song) -> Unit,
-    onCreatePlaylist: (String) -> Unit, onAddSongToPlaylist: (String, Song) -> Unit
+    onCreatePlaylist: (String) -> Unit, onAddSongToPlaylist: (String, Song) -> Unit,
+    onPlayStream: (String) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var showFavorites by remember { mutableStateOf(false) }
@@ -212,6 +226,9 @@ fun MusicHome(
     var createForSong by remember { mutableStateOf<Song?>(null) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
+    var showStreamDialog by remember { mutableStateOf(false) }
+    var streamUrl by remember { mutableStateOf("") }
+    var streamError by remember { mutableStateOf<String?>(null) }
     val filtered = songs.filter { (!showFavorites || it.id in favorites) && (selectedPlaylist == null || it.id in (playlists[selectedPlaylist] ?: emptySet())) && (it.title.contains(query, true) || it.artist.contains(query, true)) }
 
     LaunchedEffect(player) {
@@ -246,6 +263,31 @@ fun MusicHome(
                 player?.repeatMode = repeatMode
             },
             onFavorite = { songs.firstOrNull { it.id.toString() == currentSongId }?.let(onFavorite) }
+        )
+    }
+
+    if (showStreamDialog) {
+        AlertDialog(
+            onDismissRequest = { showStreamDialog = false; streamError = null },
+            title = { Text("Putar tautan streaming") },
+            text = {
+                Column {
+                    Text("Masukkan tautan audio, HLS (.m3u8), atau DASH (.mpd) yang boleh kamu akses.", color = Muted, fontSize = 12.sp)
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(value = streamUrl, onValueChange = { streamUrl = it; streamError = null },
+                        singleLine = true, label = { Text("https://...") }, isError = streamError != null)
+                    streamError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 11.sp) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val url = streamUrl.trim()
+                    if (url.startsWith("https://", true) || url.startsWith("http://", true)) {
+                        onPlayStream(url); showStreamDialog = false; streamUrl = ""; streamError = null
+                    } else streamError = "Masukkan tautan http:// atau https:// yang valid."
+                }) { Text("Putar") }
+            },
+            dismissButton = { TextButton(onClick = { showStreamDialog = false; streamError = null }) { Text("Batal") } }
         )
     }
 
@@ -331,6 +373,11 @@ fun MusicHome(
                     LibraryFilter("Semua", !showFavorites && selectedPlaylist == null) { showFavorites = false; selectedPlaylist = null }
                     LibraryFilter("Favorit", showFavorites && selectedPlaylist == null) { showFavorites = true; selectedPlaylist = null }
                     Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { showStreamDialog = true }) {
+                        Icon(Icons.Default.Link, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Tautan", fontSize = 12.sp)
+                    }
                     TextButton(onClick = { createForSong = null; newPlaylistName = ""; showCreatePlaylist = true }) {
                         Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
