@@ -43,6 +43,8 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.delay
+import org.json.JSONArray
+import org.json.JSONObject
 
 data class Song(val id: Long, val title: String, val artist: String, val uri: Uri, val artwork: Uri?)
 
@@ -61,6 +63,7 @@ class MainActivity : ComponentActivity() {
     private var currentTitle by mutableStateOf("Pilih lagu")
     private var currentArtist by mutableStateOf("Musik di perangkat kamu")
     private var favorites by mutableStateOf<Set<Long>>(emptySet())
+    private var playlists by mutableStateOf<Map<String, Set<Long>>>(emptyMap())
 
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permissionGranted = granted
@@ -69,7 +72,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        favorites = getSharedPreferences("dovyal_music", MODE_PRIVATE).getStringSet("favorites", emptySet())?.mapNotNull { it.toLongOrNull() }?.toSet() ?: emptySet()
+        val prefs = getSharedPreferences("dovyal_music", MODE_PRIVATE)
+        favorites = prefs.getStringSet("favorites", emptySet())?.mapNotNull { it.toLongOrNull() }?.toSet() ?: emptySet()
+        playlists = runCatching {
+            val json = JSONObject(prefs.getString("playlists", "{}") ?: "{}")
+            buildMap {
+                json.keys().forEach { name ->
+                    val array = json.optJSONArray(name) ?: JSONArray()
+                    put(name, (0 until array.length()).mapNotNull { array.optLong(it).takeIf { id -> id > 0L } }.toSet())
+                }
+            }
+        }.getOrDefault(emptyMap())
         val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
         controllerFuture = MediaController.Builder(this, token).buildAsync()
         controllerFuture?.addListener({
@@ -92,13 +105,15 @@ class MainActivity : ComponentActivity() {
                 MusicHome(
                     songs = songs, permissionGranted = permissionGranted,
                     title = currentTitle, artist = currentArtist, playing = playing,
-                    favorites = favorites, player = controller, currentSongId = controller?.currentMediaItem?.mediaId,
+                    favorites = favorites, playlists = playlists, player = controller, currentSongId = controller?.currentMediaItem?.mediaId,
                     onRequestPermission = { permissionLauncher.launch(permission) },
                     onPlay = { index -> playSong(index) },
                     onToggle = { controller?.let { if (it.isPlaying) it.pause() else if (it.mediaItemCount > 0) it.play() } },
                     onNext = { controller?.seekToNextMediaItem() },
                     onPrevious = { controller?.seekToPreviousMediaItem() },
-                    onFavorite = { song -> toggleFavorite(song.id) }
+                    onFavorite = { song -> toggleFavorite(song.id) },
+                    onCreatePlaylist = { name -> createPlaylist(name) },
+                    onAddSongToPlaylist = { name, song -> addSongToPlaylist(name, song.id) }
                 )
             }
         }
@@ -107,6 +122,25 @@ class MainActivity : ComponentActivity() {
     private fun toggleFavorite(id: Long) {
         favorites = if (id in favorites) favorites - id else favorites + id
         getSharedPreferences("dovyal_music", MODE_PRIVATE).edit().putStringSet("favorites", favorites.map { it.toString() }.toSet()).apply()
+    }
+
+    private fun createPlaylist(name: String) {
+        val clean = name.trim()
+        if (clean.isBlank() || playlists.containsKey(clean)) return
+        playlists = playlists + (clean to emptySet())
+        savePlaylists()
+    }
+
+    private fun addSongToPlaylist(name: String, songId: Long) {
+        val current = playlists[name] ?: emptySet()
+        playlists = playlists + (name to (current + songId))
+        savePlaylists()
+    }
+
+    private fun savePlaylists() {
+        val json = JSONObject()
+        playlists.forEach { (name, ids) -> json.put(name, JSONArray(ids.toList())) }
+        getSharedPreferences("dovyal_music", MODE_PRIVATE).edit().putString("playlists", json.toString()).apply()
     }
 
     private fun loadSongs() {
@@ -161,9 +195,10 @@ fun DovyalTheme(content: @Composable () -> Unit) {
 @Composable
 fun MusicHome(
     songs: List<Song>, permissionGranted: Boolean, title: String, artist: String,
-    playing: Boolean, favorites: Set<Long>, player: MediaController?, currentSongId: String?,
+    playing: Boolean, favorites: Set<Long>, playlists: Map<String, Set<Long>>, player: MediaController?, currentSongId: String?,
     onRequestPermission: () -> Unit, onPlay: (Int) -> Unit, onToggle: () -> Unit,
-    onNext: () -> Unit, onPrevious: () -> Unit, onFavorite: (Song) -> Unit
+    onNext: () -> Unit, onPrevious: () -> Unit, onFavorite: (Song) -> Unit,
+    onCreatePlaylist: (String) -> Unit, onAddSongToPlaylist: (String, Song) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var showFavorites by remember { mutableStateOf(false) }
@@ -172,7 +207,12 @@ fun MusicHome(
     var duration by remember { mutableLongStateOf(0L) }
     var shuffle by remember { mutableStateOf(false) }
     var repeatMode by remember { mutableIntStateOf(Player.REPEAT_MODE_OFF) }
-    val filtered = songs.filter { (!showFavorites || it.id in favorites) && (it.title.contains(query, true) || it.artist.contains(query, true)) }
+    var selectedPlaylist by remember { mutableStateOf<String?>(null) }
+    var menuSong by remember { mutableStateOf<Song?>(null) }
+    var createForSong by remember { mutableStateOf<Song?>(null) }
+    var showCreatePlaylist by remember { mutableStateOf(false) }
+    var newPlaylistName by remember { mutableStateOf("") }
+    val filtered = songs.filter { (!showFavorites || it.id in favorites) && (selectedPlaylist == null || it.id in (playlists[selectedPlaylist] ?: emptySet())) && (it.title.contains(query, true) || it.artist.contains(query, true)) }
 
     LaunchedEffect(player) {
         while (true) {
@@ -207,6 +247,30 @@ fun MusicHome(
                 player?.repeatMode = repeatMode
             },
             onFavorite = { songs.firstOrNull { it.id.toString() == currentSongId }?.let(onFavorite) }
+        )
+    }
+
+    if (showCreatePlaylist) {
+        AlertDialog(
+            onDismissRequest = { showCreatePlaylist = false },
+            title = { Text("Playlist baru") },
+            text = {
+                OutlinedTextField(
+                    value = newPlaylistName, onValueChange = { newPlaylistName = it },
+                    singleLine = true, label = { Text("Nama playlist") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val name = newPlaylistName.trim()
+                    if (name.isNotEmpty()) {
+                        onCreatePlaylist(name)
+                        createForSong?.let { onAddSongToPlaylist(name, it) }
+                    }
+                    showCreatePlaylist = false
+                }) { Text("Simpan") }
+            },
+            dismissButton = { TextButton(onClick = { showCreatePlaylist = false }) { Text("Batal") } }
         )
     }
 
@@ -264,9 +328,23 @@ fun MusicHome(
                     )
                 )
                 Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LibraryFilter("Semua", !showFavorites) { showFavorites = false }
-                    LibraryFilter("Favorit", showFavorites) { showFavorites = true }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LibraryFilter("Semua", !showFavorites && selectedPlaylist == null) { showFavorites = false; selectedPlaylist = null }
+                    LibraryFilter("Favorit", showFavorites && selectedPlaylist == null) { showFavorites = true; selectedPlaylist = null }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { createForSong = null; newPlaylistName = ""; showCreatePlaylist = true }) {
+                        Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Playlist", fontSize = 12.sp)
+                    }
+                }
+                if (playlists.isNotEmpty()) {
+                    Spacer(Modifier.height(9.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        playlists.keys.forEach { name ->
+                            LibraryFilter(name, selectedPlaylist == name) { showFavorites = false; selectedPlaylist = if (selectedPlaylist == name) null else name }
+                        }
+                    }
                 }
                 Spacer(Modifier.height(18.dp))
             }
@@ -326,6 +404,13 @@ fun MusicHome(
                                 tint = if (song.id in favorites) Color(0xFFE7A9C2) else Muted,
                                 modifier = Modifier.size(19.dp)
                             )
+                        }
+                        IconButton(onClick = { menuSong = song }) { Icon(Icons.Default.MoreVert, null, tint = Muted) }
+                        DropdownMenu(expanded = menuSong?.id == song.id, onDismissRequest = { menuSong = null }) {
+                            DropdownMenuItem(text = { Text("Buat playlist baru") }, onClick = { createForSong = song; newPlaylistName = ""; menuSong = null; showCreatePlaylist = true })
+                            playlists.keys.forEach { name ->
+                                DropdownMenuItem(text = { Text("Tambah ke $name") }, onClick = { onAddSongToPlaylist(name, song); menuSong = null })
+                            }
                         }
                         IconButton(onClick = { onPlay(index) }) { Icon(Icons.Default.PlayArrow, null, tint = Lilac) }
                     }
