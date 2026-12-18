@@ -232,7 +232,6 @@ fun MusicHome(
             position = position, duration = duration,
             artwork = songs.firstOrNull { it.id.toString() == currentSongId }?.artwork,
             favorite = songs.firstOrNull { it.id.toString() == currentSongId }?.let { it.id in favorites } ?: false,
-            artwork = songs.firstOrNull { it.id.toString() == currentSongId }?.artwork,
             shuffle = shuffle, repeatMode = repeatMode,
             onDismiss = { showPlayer = false }, onToggle = onToggle,
             onNext = onNext, onPrevious = onPrevious,
