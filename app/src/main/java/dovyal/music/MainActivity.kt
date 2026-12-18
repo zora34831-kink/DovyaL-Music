@@ -52,7 +52,7 @@ private val Muted = Color(0xFFA7A1B2)
 private val Lilac = Color(0xFFC7B6FF)
 
 class MainActivity : ComponentActivity() {
-    private var controller: MediaController? = null
+    private var controller: MediaController? by mutableStateOf(null)
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var permissionGranted by mutableStateOf(false)
     private var songs by mutableStateOf<List<Song>>(emptyList())
@@ -91,7 +91,7 @@ class MainActivity : ComponentActivity() {
                 MusicHome(
                     songs = songs, permissionGranted = permissionGranted,
                     title = currentTitle, artist = currentArtist, playing = playing,
-                    favorites = favorites, player = controller,
+                    favorites = favorites, player = controller, currentSongId = controller?.currentMediaItem?.mediaId,
                     onRequestPermission = { permissionLauncher.launch(permission) },
                     onPlay = { index -> playSong(index) },
                     onToggle = { controller?.let { if (it.isPlaying) it.pause() else if (it.mediaItemCount > 0) it.play() } },
@@ -127,7 +127,7 @@ class MainActivity : ComponentActivity() {
     private fun playSong(index: Int) {
         if (index !in songs.indices) return
         val items = songs.map { song ->
-            MediaItem.Builder().setUri(song.uri)
+            MediaItem.Builder().setMediaId(song.id.toString()).setUri(song.uri)
                 .setMediaMetadata(MediaMetadata.Builder().setTitle(song.title).setArtist(song.artist).build()).build()
         }
         controller?.setMediaItems(items, index, 0L)
@@ -157,7 +157,7 @@ fun DovyalTheme(content: @Composable () -> Unit) {
 @Composable
 fun MusicHome(
     songs: List<Song>, permissionGranted: Boolean, title: String, artist: String,
-    playing: Boolean, favorites: Set<Long>, player: MediaController?,
+    playing: Boolean, favorites: Set<Long>, player: MediaController?, currentSongId: String?,
     onRequestPermission: () -> Unit, onPlay: (Int) -> Unit, onToggle: () -> Unit,
     onNext: () -> Unit, onPrevious: () -> Unit, onFavorite: (Song) -> Unit
 ) {
@@ -186,7 +186,7 @@ fun MusicHome(
         FullPlayer(
             title = title, artist = artist, playing = playing,
             position = position, duration = duration,
-            favorite = songs.firstOrNull { it.title == title && it.artist == artist }?.let { it.id in favorites } ?: false,
+            favorite = songs.firstOrNull { it.id.toString() == currentSongId }?.let { it.id in favorites } ?: false,
             shuffle = shuffle, repeatMode = repeatMode,
             onDismiss = { showPlayer = false }, onToggle = onToggle,
             onNext = onNext, onPrevious = onPrevious,
@@ -200,7 +200,7 @@ fun MusicHome(
                 }
                 player?.repeatMode = repeatMode
             },
-            onFavorite = { songs.firstOrNull { it.title == title && it.artist == artist }?.let(onFavorite) }
+            onFavorite = { songs.firstOrNull { it.id.toString() == currentSongId }?.let(onFavorite) }
         )
     }
 
